@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">RicLedger</title>
+  <rect id="icon-background" width="512" height="512" rx="112" fill="#10362e" />
+  <g id="ledger-mark" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="132" y="101" width="248" height="310" rx="38" stroke="#f5fbf2" stroke-width="26" />
+    <path d="M192 114v284" stroke="#9ce3c6" stroke-width="26" />
+    <path d="M238 179h100M238 237h72" stroke="#f5fbf2" stroke-width="20" />
+    <path d="m238 341 33-39 28 22 43-58" stroke="#9ce3c6" stroke-width="20" />
+  </g>
+</svg>

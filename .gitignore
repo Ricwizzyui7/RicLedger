@@ -36,3 +36,16 @@ npm-debug.log*
 /playwright-report/
 /blob-report/
 /playwright/.cache/
+/.qa-artifacts/
+
+# Private Android signing material
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pkcs12
+*.pem
+*.key
+key.properties
+keystore.properties
+signing.properties
