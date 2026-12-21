@@ -14,6 +14,8 @@ const account: Account = {
   reconciled_balance_minor: null,
   reconciled_at: null,
   reconciled_on: null,
+  reconciled_transaction_id: null,
+  reconciled_transfer_id: null,
   created_at: '2026-01-01 00:00:00',
 };
 
@@ -152,6 +154,42 @@ describe('account management service', () => {
     expect(results.map((row) => [row.balanceSource, row.balanceMinor])).toEqual([
       ['recorded', 8000n],
       ['opening', null],
+    ]);
+  });
+
+  test('counts entries inserted after reconciliation on the same day for each account', async () => {
+    const first: Account = {
+      ...account,
+      reconciled_balance_minor: 10_000,
+      reconciled_on: '2026-12-01',
+      reconciled_transaction_id: 4,
+      reconciled_transfer_id: 2,
+    };
+    const second: Account = {
+      ...first,
+      id: 8,
+      reconciled_balance_minor: 20_000,
+      reconciled_transaction_id: 6,
+      reconciled_transfer_id: 4,
+    };
+    const db = fakeDatabase();
+    vi.mocked(db.query)
+      .mockResolvedValueOnce({ values: [first, second] })
+      .mockResolvedValueOnce({
+        values: [
+          { account_id: 7, delta_minor: -1000, transaction_date: '2026-12-01', movement_id: 4, movement_kind: 'transaction' },
+          { account_id: 7, delta_minor: -2000, transaction_date: '2026-12-01', movement_id: 5, movement_kind: 'transaction' },
+          { account_id: 7, delta_minor: -500, transaction_date: '2026-12-01', movement_id: 3, movement_kind: 'transfer' },
+          { account_id: 8, delta_minor: 500, transaction_date: '2026-12-01', movement_id: 3, movement_kind: 'transfer' },
+          { account_id: 7, delta_minor: 3000, transaction_date: '2026-12-02', movement_id: 3, movement_kind: 'transaction' },
+          { account_id: 7, delta_minor: 900, transaction_date: '2026-11-30', movement_id: 7, movement_kind: 'transaction' },
+        ],
+      });
+
+    const results = await createAccountsService(db).listWithBalances('2026-12-02');
+    expect(results.map((row) => [row.balanceSource, row.balanceMinor])).toEqual([
+      ['recorded', 10_500n],
+      ['reconciled', 20_000n],
     ]);
   });
 

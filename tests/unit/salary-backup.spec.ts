@@ -20,17 +20,42 @@ describe('salary allocations in backups', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   test('accepts the older v9 shape without rewriting its existing rows', () => {
-    const rows = readBackupRows(legacyRows, true);
+    const rows = readBackupRows(legacyRows, 9);
     expect(rows.salary_plans).toEqual([]);
     expect(rows.salary_plan_allocations).toEqual([]);
     expect(rows.accounts).toEqual([]);
     expect(() => readBackupRows(legacyRows)).toThrow('incompatible data format');
   });
 
+  test('restores v10 account rows with unknown reconciliation cutoffs', () => {
+    const v10 = {
+      ...legacyRows,
+      accounts: [[1, 'Cash', 'cash', 12345, '2026-12-01', null, 0, 5000, '2026-12-01T12:00:00.000Z', '2026-12-01']],
+      salary_plans: [],
+      salary_plan_allocations: [],
+    };
+    const rows = readBackupRows(v10, 10);
+    expect(rows.accounts[0]).toEqual([...v10.accounts[0], null, null]);
+    expect(rows.accounts[0][3]).toBe(12345);
+  });
+
+  test('retains v11 reconciliation cutoffs in a backup', () => {
+    const rows = {
+      ...legacyRows,
+      accounts: [[1, 'Cash', 'cash', 0, '2026-12-01', null, 0, 5000, '2026-12-01T12:00:00.000Z', '2026-12-01', 4, 2]],
+      salary_plans: [],
+      salary_plan_allocations: [],
+    };
+    expect(readBackupRows(rows).accounts[0]).toEqual(rows.accounts[0]);
+    expect(() => readBackupRows({ ...rows, accounts: [[...rows.accounts[0].slice(0, 11), null]] })).toThrow(
+      'invalid record',
+    );
+  });
+
   test('rejects missing account references and overallocated salary plans', () => {
     const rows = {
       ...legacyRows,
-      accounts: [[1, 'Cash', 'cash', 0, '2026-12-01', null, 0, null, null, null]],
+      accounts: [[1, 'Cash', 'cash', 0, '2026-12-01', null, 0, null, null, null, null, null]],
       salary_plans: [[1, '2026-12', 10_000_00]],
       salary_plan_allocations: [[1, 1, 1, 11_000_00]],
     };

@@ -22,6 +22,8 @@ function fakeDatabase() {
           reconciled_balance_minor: null,
           reconciled_at: null,
           reconciled_on: null,
+          reconciled_transaction_id: null,
+          reconciled_transfer_id: null,
           created_at: 'today',
         },
       ],
@@ -119,6 +121,18 @@ describe('database migrations', () => {
     );
   });
 
+  test('adds reconciliation ID cutoffs without changing older balances or dates', async () => {
+    const db = fakeDatabase();
+    vi.mocked(db.getVersion).mockResolvedValue({ version: 10 });
+    await applyMigrations(db);
+    const [sql] = vi.mocked(db.execute).mock.calls[0];
+    expect(sql).toContain('ALTER TABLE accounts ADD COLUMN reconciled_transaction_id INTEGER');
+    expect(sql).toContain('ALTER TABLE accounts ADD COLUMN reconciled_transfer_id INTEGER');
+    expect(sql).not.toMatch(/\b(DROP|DELETE|UPDATE)\b/i);
+    expect(sql).toContain('PRAGMA user_version = 11;');
+    expect(db.execute).toHaveBeenCalledTimes(1);
+  });
+
   test('does not rerun the current version, rejects future versions and propagates failures', async () => {
     const currentDb = fakeDatabase();
     vi.mocked(currentDb.getVersion).mockResolvedValue({ version: CURRENT_DATABASE_VERSION });
@@ -176,11 +190,12 @@ describe('typed repositories', () => {
       true,
     );
     expect(await repo.reconcile(7, 12000, '2026-12-01T00:00:00.000Z', '2026-12-01')).toBe(true);
-    expect(db.run).toHaveBeenLastCalledWith(
-      'UPDATE accounts SET reconciled_balance_minor = ?, reconciled_at = ?, reconciled_on = ? WHERE id = ?',
-      [12000, '2026-12-01T00:00:00.000Z', '2026-12-01', 7],
-      true,
-    );
+    const [reconcileSql, reconcileValues, saveChanges] = vi.mocked(db.run).mock.lastCall ?? [];
+    expect(reconcileSql).toContain('reconciled_balance_minor = ?');
+    expect(reconcileSql).toContain('reconciled_transaction_id = (SELECT COALESCE(MAX(id), 0) FROM transactions)');
+    expect(reconcileSql).toContain('reconciled_transfer_id = (SELECT COALESCE(MAX(id), 0) FROM account_transfers)');
+    expect(reconcileValues).toEqual([12000, '2026-12-01T00:00:00.000Z', '2026-12-01', 7]);
+    expect(saveChanges).toBe(true);
     vi.mocked(db.run).mockResolvedValue({ changes: {} });
     expect(
       await repo.update(999, {

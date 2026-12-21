@@ -50,6 +50,10 @@
 
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="loading" role="status">Loading records…</p>
+    <div v-else-if="loadFailed" class="panel fields">
+      <p role="alert">Could not load {{ debt ? 'debts' : 'savings' }}.</p>
+      <ion-button fill="outline" @click="load">Try again</ion-button>
+    </div>
     <p v-else-if="!records.length">{{ debt ? 'No debts recorded.' : 'No savings goals yet.' }}</p>
     <div v-else class="records">
       <article v-for="record in records" :key="record.id" class="panel">
@@ -149,6 +153,8 @@ const withdraw = ref(false);
 const error = ref('');
 const busy = ref(false);
 const loading = ref(true);
+const loadFailed = ref(false);
+let latestLoad = 0;
 
 function outstanding(row: TrackerSummary) {
   return BigInt(row.target_minor ?? 0) - row.totalMinor;
@@ -161,14 +167,19 @@ function completion(row: TrackerSummary) {
 }
 
 async function load() {
+  const request = ++latestLoad;
   loading.value = true;
+  loadFailed.value = false;
+  error.value = '';
   today.value = localDateString();
   try {
-    records.value = await service.list();
+    const rows = await service.list();
+    if (request !== latestLoad) return;
+    records.value = rows;
   } catch {
-    error.value = 'Could not load records.';
+    if (request === latestLoad) loadFailed.value = true;
   } finally {
-    loading.value = false;
+    if (request === latestLoad) loading.value = false;
   }
 }
 

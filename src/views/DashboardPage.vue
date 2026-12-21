@@ -67,11 +67,43 @@
               </li>
             </ul>
           </section>
+
+          <section class="balance-check-in ledger-card" aria-labelledby="balance-check-in-title">
+            <span class="ledger-icon"><ion-icon :icon="checkmarkCircleOutline" aria-hidden="true" /></span>
+            <div class="balance-check-in-copy">
+              <h2 id="balance-check-in-title">Balance check-in</h2>
+              <p>
+                {{ checkInSummary.reconciled }} of {{ accounts.length }}
+                {{ accounts.length === 1 ? 'account' : 'accounts' }} reconciled at least once.
+              </p>
+              <p v-if="checkInSummary.target">
+                {{ checkInSummary.target.name }}: {{ reconciliationStatus(checkInSummary.target) }}.
+              </p>
+            </div>
+            <router-link
+              v-if="checkInSummary.target"
+              class="balance-check-in-action"
+              :to="{ name: 'Accounts', query: { reconcile: String(checkInSummary.target.id) } }"
+            >
+              Reconcile {{ checkInSummary.target.name }}
+            </router-link>
+          </section>
         </template>
         <section class="backup-safety ledger-card" aria-labelledby="backup-safety-title">
           <span class="ledger-icon"><ion-icon :icon="shieldOutline" aria-hidden="true" /></span>
           <div class="backup-safety-copy">
             <h2 id="backup-safety-title">Backup safety</h2>
+            <template v-if="isAndroid">
+              <p v-if="backupSavedDate">
+                Last saved from this device:
+                <time :datetime="backupSaveStatus.lastSavedAt || undefined">{{ backupSavedDate }}</time>. Check that you
+                still have the file.
+              </p>
+              <p v-else>No backup save recorded on this device yet.</p>
+              <p v-if="backupSaveStatus.reminderDue" class="backup-safety-reminder">
+                Save a fresh backup and keep a copy outside this app.
+              </p>
+            </template>
             <p v-if="backupCheckedDate">
               Last checked on this device:
               <time :datetime="backupStatus.lastCheckedAt || undefined">{{ backupCheckedDate }}</time>.
@@ -91,11 +123,16 @@
           </div>
         </section>
         <section
-          v-if="budgetAlerts || dueReminders"
+          v-if="alertsLoading || alertsFailed || budgetAlerts || dueReminders"
           class="dashboard-alerts ledger-card"
           aria-labelledby="alerts-title"
         >
           <h2 id="alerts-title">Needs attention</h2>
+          <p v-if="alertsLoading" role="status">Checking alerts…</p>
+          <template v-else-if="alertsFailed">
+            <p role="alert">Some budget or reminder alerts could not be loaded.</p>
+            <ion-button fill="outline" @click="loadAlerts">Try loading alerts again</ion-button>
+          </template>
           <router-link v-if="budgetAlerts" :to="{ name: 'Budgets' }">
             {{ budgetAlerts }} {{ budgetAlerts === 1 ? 'budget is' : 'budgets are' }} near or at a spending limit
           </router-link>
@@ -109,6 +146,7 @@
 </template>
 
 <script setup lang="ts">
+import { Capacitor } from '@capacitor/core';
 import {
   IonButton,
   IonContent,
@@ -120,12 +158,13 @@ import {
   onIonViewWillEnter,
   useIonRouter,
 } from '@ionic/vue';
-import { arrowDownOutline, arrowUpOutline, shieldOutline, walletOutline } from 'ionicons/icons';
+import { arrowDownOutline, arrowUpOutline, checkmarkCircleOutline, shieldOutline, walletOutline } from 'ionicons/icons';
 import { computed, ref } from 'vue';
 
-import { createAccountsService, formatTzs } from '../services/accounts';
+import { createAccountsService, formatReconciliationDay, formatTzs, reconciliationDay } from '../services/accounts';
 import type { AccountWithBalance } from '../services/accounts';
 import { getBackupCheckStatus } from '../services/backupCheckStatus';
+import { getBackupSaveStatus } from '../services/backupSaveStatus';
 import { createBudgetsService } from '../services/budgets';
 import type { CategoryType } from '../services/database/types';
 import { localDateString } from '../services/localDate';
@@ -144,13 +183,27 @@ const loading = ref(true);
 const loadFailed = ref(false);
 const budgetAlerts = ref(0);
 const dueReminders = ref(0);
+const alertsLoading = ref(true);
+const alertsFailed = ref(false);
+let alertRequest = 0;
+const isAndroid = Capacitor.getPlatform() === 'android';
 const backupStatus = ref(getBackupCheckStatus());
+const backupSaveStatus = ref(getBackupSaveStatus());
+
+const backupDateFormatter = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
+
+const backupSavedDate = computed(() => {
+  if (!backupSaveStatus.value.lastSavedAt) return null;
+  return backupDateFormatter.format(new Date(backupSaveStatus.value.lastSavedAt));
+});
 
 const backupCheckedDate = computed(() => {
   if (!backupStatus.value.lastCheckedAt) return null;
-  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }).format(
-    new Date(backupStatus.value.lastCheckedAt),
-  );
+  return backupDateFormatter.format(new Date(backupStatus.value.lastCheckedAt));
 });
 
 const balanceSummary = computed(() => {
@@ -162,6 +215,26 @@ const balanceSummary = computed(() => {
   }
   return { total, unknown };
 });
+
+const checkInSummary = computed(() => {
+  const reconciled = accounts.value.filter((account) => account.reconciled_balance_minor !== null).length;
+  const target =
+    accounts.value.find((account) => account.reconciled_balance_minor === null) ??
+    accounts.value.find((account) => reconciliationDay(account) === null) ??
+    [...accounts.value].sort((left, right) => {
+      const leftDay = reconciliationDay(left) ?? '';
+      const rightDay = reconciliationDay(right) ?? '';
+      return leftDay.localeCompare(rightDay);
+    })[0];
+  return { reconciled, target };
+});
+
+function reconciliationStatus(account: AccountWithBalance): string {
+  if (account.reconciled_balance_minor === null) return 'Not reconciled yet';
+  const day = reconciliationDay(account);
+  if (day === null) return 'Reconciliation date unavailable';
+  return `Last reconciled ${formatReconciliationDay(day)}`;
+}
 
 async function loadAccounts() {
   loading.value = true;
@@ -176,12 +249,18 @@ async function loadAccounts() {
 }
 
 async function loadAlerts() {
+  const request = ++alertRequest;
+  alertsLoading.value = true;
+  alertsFailed.value = false;
+  budgetAlerts.value = 0;
+  dueReminders.value = 0;
   const today = localDateString();
   const [limits, schedules, debts] = await Promise.allSettled([
     budgets.list(today.slice(0, 7), today),
     reminders.list(),
     debtTracker.list(),
   ]);
+  if (request !== alertRequest) return;
   budgetAlerts.value =
     limits.status === 'fulfilled' ? limits.value.filter((row) => row.status !== 'on-track').length : 0;
   const dueSchedules =
@@ -194,12 +273,15 @@ async function loadAlerts() {
           .length
       : 0;
   dueReminders.value = dueSchedules + dueDebts;
+  alertsFailed.value = limits.status === 'rejected' || schedules.status === 'rejected' || debts.status === 'rejected';
+  alertsLoading.value = false;
 }
 
 onIonViewWillEnter(() => {
   void loadAccounts();
   void loadAlerts();
   backupStatus.value = getBackupCheckStatus();
+  if (isAndroid) backupSaveStatus.value = getBackupSaveStatus();
 });
 
 function openEntry(type: CategoryType) {
@@ -371,6 +453,55 @@ p {
   display: grid;
   gap: 10px;
   padding: 16px;
+}
+
+.balance-check-in {
+  align-items: start;
+  background: linear-gradient(135deg, var(--ledger-surface) 52%, var(--ledger-tint));
+  display: grid;
+  gap: 12px;
+  grid-template-columns: auto minmax(0, 1fr);
+  padding: 18px;
+}
+
+.balance-check-in-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.balance-check-in h2 {
+  font-size: var(--ledger-text-heading);
+  font-weight: 700;
+}
+
+.balance-check-in p {
+  color: var(--ledger-muted);
+  font-size: var(--ledger-text-small);
+  line-height: 1.45;
+}
+
+.balance-check-in-action {
+  align-items: center;
+  background: var(--ledger-accent);
+  border-radius: 12px;
+  color: var(--ion-color-primary-contrast);
+  display: inline-flex;
+  font-size: var(--ledger-text-small);
+  font-weight: 650;
+  grid-column: 1 / -1;
+  justify-content: center;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  padding: 0 14px;
+  text-align: center;
+  text-decoration: none;
+}
+
+.balance-check-in-action:focus-visible {
+  outline: 2px solid var(--ledger-accent);
+  outline-offset: 2px;
 }
 
 .backup-safety {

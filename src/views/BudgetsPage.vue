@@ -7,7 +7,7 @@
     <form class="panel fields" @submit.prevent="saveBudget">
       <h2>Set a spending limit</h2>
       <label for="budget-category">Budget</label>
-      <select id="budget-category" v-model="categoryId">
+      <select id="budget-category" v-model="categoryId" :disabled="loading || loadFailed">
         <option :value="null">All expenses</option>
         <option v-for="category in categories" :key="category.id" :value="category.id">
           {{ category.name }}
@@ -17,11 +17,15 @@
       <input id="budget-limit" v-model="limit" inputmode="numeric" required />
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <p v-if="saved" role="status">{{ saved }}</p>
-      <ion-button type="submit" :disabled="busy || !month">Save limit</ion-button>
+      <ion-button type="submit" :disabled="busy || loading || loadFailed || !month">Save limit</ion-button>
     </form>
     <section aria-labelledby="budget-progress">
       <h2 id="budget-progress">Spending progress</h2>
       <p v-if="loading" role="status">Loading budgets…</p>
+      <div v-else-if="loadFailed" class="panel fields">
+        <p role="alert">Could not load budgets for this month.</p>
+        <ion-button fill="outline" @click="load">Try again</ion-button>
+      </div>
       <p v-else-if="!budgets.length">No limits for this month.</p>
       <div v-else class="records">
         <article v-for="budget in budgets" :key="budget.id" class="panel">
@@ -75,23 +79,27 @@ const error = ref('');
 const saved = ref('');
 const busy = ref(false);
 const loading = ref(true);
+const loadFailed = ref(false);
+let latestLoad = 0;
 
 async function load() {
+  const request = ++latestLoad;
   const selected = month.value;
   loading.value = true;
+  loadFailed.value = false;
   error.value = '';
   try {
     const [limits, options] = await Promise.all([
       selected ? service.list(selected) : Promise.resolve([]),
       categoryService.list(),
     ]);
-    if (selected !== month.value) return;
+    if (request !== latestLoad) return;
     budgets.value = limits;
     categories.value = options.filter((category) => category.type === 'expense');
   } catch {
-    error.value = 'Could not load budgets.';
+    if (request === latestLoad) loadFailed.value = true;
   } finally {
-    if (selected === month.value) loading.value = false;
+    if (request === latestLoad) loading.value = false;
   }
 }
 

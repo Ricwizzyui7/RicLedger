@@ -64,3 +64,38 @@ test('records income and expenses, searches, edits and confirms deletion', async
   await page.getByRole('tab', { name: 'Accounts' }).click();
   await expect(page.locator('ion-card').filter({ hasText: 'Synthetic cash' })).toContainText('TZS 175,000');
 });
+
+test('distinguishes accounts with the same name when recording money', async ({ page }) => {
+  await page.goto('/accounts');
+  for (const [type, opening] of [
+    ['Cash', '1000'],
+    ['Mobile wallet', '2000'],
+  ]) {
+    await page.locator('ion-header').getByRole('button', { name: 'Add' }).click();
+    await page.getByPlaceholder('e.g. HaloPesa').fill('Shared wallet');
+    await page.getByPlaceholder('e.g. Mobile wallet or Cash').fill(type);
+    await page.locator('input[type=number]').fill(opening);
+    await page.getByRole('button', { name: 'Save account' }).click();
+  }
+  await expect(page.locator('ion-card').filter({ hasText: 'Shared wallet' })).toHaveCount(2);
+
+  await page.getByRole('tab', { name: 'Transactions' }).click();
+  await page.getByRole('button', { name: 'Add expense' }).click();
+  const cashOption = page.getByRole('option', { name: /Shared wallet · Cash · #\d+/ });
+  const walletOption = page.getByRole('option', { name: /Shared wallet · Mobile wallet · #\d+/ });
+  await expect(cashOption).toHaveCount(1);
+  await expect(walletOption).toHaveCount(1);
+  const cashId = await cashOption.getAttribute('value');
+  if (!cashId) throw new Error('Cash account option is missing its ID');
+  await page.getByLabel('Account', { exact: true }).selectOption(cashId);
+  await page.getByLabel('Amount (whole TZS)', { exact: true }).fill('100');
+  await page.getByLabel('Category', { exact: true }).selectOption({ label: 'Transport' });
+  await page.getByRole('button', { name: 'Save transaction' }).click();
+  await expect(page.getByRole('listitem').filter({ hasText: 'Transport' })).toContainText('Shared wallet · Cash · #');
+
+  await page.getByRole('tab', { name: 'Accounts' }).click();
+  const cash = page.locator('ion-card').filter({ has: page.getByText('Cash', { exact: true }) });
+  const wallet = page.locator('ion-card').filter({ has: page.getByText('Mobile wallet', { exact: true }) });
+  await expect(cash).toContainText('TZS 900');
+  await expect(wallet).toContainText('TZS 2,000');
+});

@@ -5,6 +5,7 @@ import { CURRENT_DATABASE_VERSION } from './database/migrations';
 import { BackupDataError, readBackupRows, restoreRows, snapshotRows } from './database/repositories/backup';
 import type { BackupRows } from './database/repositories/backup';
 import { localDateString } from './localDate';
+import { recordBackupSave } from './backupSaveStatus';
 
 export const BACKUP_SIZE_LIMIT = 25 * 1024 * 1024;
 const format = 'RicLedger encrypted backup';
@@ -89,9 +90,9 @@ export async function prepareBackup(text: string, passphrase: string): Promise<P
     throw new BackupDataError('Could not open this backup. Check the file and passphrase.');
   }
   const data = original as { schema?: unknown; rows?: unknown } | null;
-  if (data?.schema !== CURRENT_DATABASE_VERSION && data?.schema !== 9)
+  if (data?.schema !== CURRENT_DATABASE_VERSION && data?.schema !== 10 && data?.schema !== 9)
     throw new BackupDataError('This backup uses a different ledger version.');
-  const rows = readBackupRows(data.rows, data.schema === 9);
+  const rows = readBackupRows(data.rows, data.schema);
   return {
     rows,
     schemaVersion: data.schema,
@@ -108,7 +109,9 @@ export async function restoreBackup(backup: PreparedBackup): Promise<void> {
 export async function saveBackupFile(contents: string): Promise<boolean> {
   const filename = `ricledger-${localDateString()}.ricledger.json`;
   if (Capacitor.getPlatform() === 'android') {
-    return (await nativeBackup.save({ filename, contents })).saved;
+    const saved = (await nativeBackup.save({ filename, contents })).saved;
+    if (saved) recordBackupSave();
+    return saved;
   }
   const url = URL.createObjectURL(new Blob([contents], { type: 'application/json' }));
   const link = document.createElement('a');

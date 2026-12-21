@@ -29,11 +29,27 @@ type AccountsService = {
   currentBalance(account: Account): number | null;
 };
 
-function reconciliationDay(account: Account): string | null {
-  if (account.reconciled_on) return account.reconciled_on;
+export function reconciliationDay(account: Account): string | null {
+  if (account.reconciled_on) {
+    const recordedDay = new Date(`${account.reconciled_on}T12:00:00Z`);
+    if (!Number.isNaN(recordedDay.getTime()) && recordedDay.toISOString().slice(0, 10) === account.reconciled_on) {
+      return account.reconciled_on;
+    }
+  }
   if (!account.reconciled_at) return null;
   const previousTimestamp = new Date(account.reconciled_at);
   return Number.isNaN(previousTimestamp.getTime()) ? null : localDateString(previousTimestamp);
+}
+
+const reconciliationDateFormatter = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+
+export function formatReconciliationDay(day: string): string {
+  return reconciliationDateFormatter.format(new Date(`${day}T12:00:00Z`));
 }
 
 export function toMinorUnits(tzs: number): number;
@@ -77,17 +93,33 @@ export function createAccountsService(connection?: SQLiteDBConnection): Accounts
     async listWithBalances(throughDate = localDateString()): Promise<AccountWithBalance[]> {
       const accounts = repository();
       const [rows, movements] = await Promise.all([accounts.findAll(), accounts.findMovementsThrough(throughDate)]);
-      const cutoffs = new Map<number, string | null>();
+      const cutoffs = new Map<
+        number,
+        { day: string | null; transactionId: number | null; transferId: number | null }
+      >();
       for (const account of rows) {
         if (account.reconciled_balance_minor === null) continue;
         const day = reconciliationDay(account);
-        if (day === null || day <= throughDate) cutoffs.set(account.id, day);
+        if (day === null || day <= throughDate) {
+          cutoffs.set(account.id, {
+            day,
+            transactionId: account.reconciled_transaction_id,
+            transferId: account.reconciled_transfer_id,
+          });
+        }
       }
       // Sum each movement as an integer so a long history cannot lose precision.
       const totals = new Map<number, bigint>();
       for (const movement of movements) {
         const cutoff = cutoffs.get(movement.account_id);
-        if (cutoff === null || (cutoff !== undefined && movement.transaction_date <= cutoff)) continue;
+        if (cutoff) {
+          if (cutoff.day === null || movement.transaction_date < cutoff.day) continue;
+          if (movement.transaction_date === cutoff.day) {
+            const marker = movement.movement_kind === 'transaction' ? cutoff.transactionId : cutoff.transferId;
+            // Null markers belong to older reconciliations and retain their date-only cutoff.
+            if (marker === null || movement.movement_id <= marker) continue;
+          }
+        }
         const previous = totals.get(movement.account_id) ?? BigInt(0);
         totals.set(movement.account_id, previous + BigInt(movement.delta_minor));
       }

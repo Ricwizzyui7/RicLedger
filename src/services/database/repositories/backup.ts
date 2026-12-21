@@ -1,5 +1,7 @@
 import type { SQLiteDBConnection } from '@capacitor-community/sqlite';
 
+import { CURRENT_DATABASE_VERSION } from '../migrations';
+
 const columns = {
   accounts: [
     'id',
@@ -12,6 +14,8 @@ const columns = {
     'reconciled_balance_minor',
     'reconciled_at',
     'reconciled_on',
+    'reconciled_transaction_id',
+    'reconciled_transfer_id',
   ],
   categories: ['id', 'name', 'type', 'created_at'],
   transactions: ['id', 'type', 'account_id', 'category_id', 'amount_minor', 'transaction_date', 'note'],
@@ -81,6 +85,7 @@ const date = (value: Cell) => {
 const isText = (value: Cell) => typeof value === 'string' && value.trim() !== '';
 const nullableText = (value: Cell) => value === null || typeof value === 'string';
 const balance = (value: Cell) => value === null || value === 0 || money(value);
+const cutoffId = (value: Cell) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
 function validFields(table: Table, row: Cell[]) {
   switch (table) {
@@ -94,7 +99,9 @@ function validFields(table: Table, row: Cell[]) {
         balance(row[6]) &&
         balance(row[7]) &&
         nullableText(row[8]) &&
-        (row[9] === null || date(row[9]))
+        (row[9] === null || date(row[9])) &&
+        ((row[10] === null && row[11] === null) ||
+          (row[7] !== null && cutoffId(row[10]) && cutoffId(row[11])))
       );
     case 'categories':
       return isText(row[1]) && isText(row[2]) && isText(row[3]);
@@ -148,8 +155,11 @@ function validFields(table: Table, row: Cell[]) {
   }
 }
 
-export function readBackupRows(value: unknown, legacyV9 = false): BackupRows {
-  const sourceTables = legacyV9
+export function readBackupRows(value: unknown, schemaVersion = CURRENT_DATABASE_VERSION): BackupRows {
+  if (schemaVersion !== 9 && schemaVersion !== 10 && schemaVersion !== 11) {
+    throw new BackupDataError('This backup uses a different ledger version.');
+  }
+  const sourceTables = schemaVersion === 9
     ? tables.filter((table) => table !== 'salary_plans' && table !== 'salary_plan_allocations')
     : tables;
   if (!object(value) || Object.keys(value).length !== sourceTables.length) {
@@ -163,20 +173,23 @@ export function readBackupRows(value: unknown, legacyV9 = false): BackupRows {
     }
     const ids = new Set<number>();
     result[table] = source.map((row: unknown) => {
+      const expectedWidth = table === 'accounts' && schemaVersion < 11 ? columns[table].length - 2 : columns[table].length;
+      const normalized = Array.isArray(row) && table === 'accounts' && schemaVersion < 11 ? [...row, null, null] : row;
       if (
         !Array.isArray(row) ||
-        row.length !== columns[table].length ||
+        row.length !== expectedWidth ||
         !row.every(validCell) ||
         typeof row[0] !== 'number' ||
         !Number.isSafeInteger(row[0]) ||
         row[0] < 1 ||
         ids.has(row[0]) ||
-        !validFields(table, row)
+        !Array.isArray(normalized) ||
+        !validFields(table, normalized)
       ) {
         throw new BackupDataError('This backup contains an invalid record.');
       }
       ids.add(row[0]);
-      return [...row];
+      return [...normalized];
     });
   }
   validateRelationships(result);
@@ -273,6 +286,28 @@ export async function restoreRows(db: SQLiteDBConnection, rows: BackupRows): Pro
     for (const row of rows[table]) {
       statements.push(insert(table, row));
     }
+  }
+
+  // A reconciliation can refer to an ID that was later deleted. Explicit row
+  // inserts alone would lower AUTOINCREMENT's next ID after restore, causing a
+  // new same-day entry to be mistaken for one included in that reconciliation.
+  for (const [table, markerColumn] of [
+    ['transactions', 10],
+    ['account_transfers', 11],
+  ] as const) {
+    const highWater = rows.accounts.reduce((maximum, row) => {
+      const marker = row[markerColumn];
+      return typeof marker === 'number' ? Math.max(maximum, marker) : maximum;
+    }, 0);
+    if (highWater === 0) continue;
+    statements.push({
+      statement: 'INSERT INTO sqlite_sequence (name, seq) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = ?)',
+      values: [table, highWater, table],
+    });
+    statements.push({
+      statement: 'UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = ?',
+      values: [highWater, table],
+    });
   }
 
   if (statements.length) await db.executeSet(statements, true);

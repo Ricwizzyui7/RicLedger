@@ -44,6 +44,7 @@
 </template>
 
 <script setup lang="ts">
+import { Capacitor } from '@capacitor/core';
 import { IonButton, onIonViewDidEnter } from '@ionic/vue';
 import { nextTick, ref } from 'vue';
 import { useRoute } from 'vue-router';
@@ -110,7 +111,11 @@ async function exportFile() {
   await run(async () => {
     if (secret.value !== confirmation.value) throw new BackupDataError('The passphrases do not match.');
     const saved = await saveBackupFile(await createBackup(secret.value));
-    status.value = saved ? 'Backup file saved.' : 'Backup canceled.';
+    status.value = saved
+      ? Capacitor.getPlatform() === 'android'
+        ? 'Backup file saved. Keep another copy and check the file below.'
+        : 'Backup download started. Check that the file was saved.'
+      : 'Backup canceled.';
   });
 }
 

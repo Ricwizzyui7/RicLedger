@@ -21,6 +21,7 @@ RicLedger is an offline-first personal finance application for Android, built wi
 - Existing legacy accounts retain their original `opening_balance` values. Their current balance is unknown until the user supplies a confirmed opening or reconciled balance.
 - For accounts with a confirmed opening balance, include recorded income, expenses and both sides of transfers through the current local date.
 - A reconciled balance covers activity through the local reconciliation day. Only entries dated after that day change the displayed balance. Earlier entries remain available in history and future reports.
+- Show each account's last reconciliation date, or clearly indicate when it has never been reconciled. A known opening balance alone does not count as a reconciliation. Show a dashboard balance check-in summary with a direct action to reconcile an account.
 
 ## Category Management
 

@@ -2,7 +2,13 @@ import type { SQLiteDBConnection } from '@capacitor-community/sqlite';
 
 import type { Account, NewAccount, UpdateAccount } from '../types';
 
-type AccountMovement = { account_id: number; delta_minor: number; transaction_date: string };
+type AccountMovement = {
+  account_id: number;
+  delta_minor: number;
+  transaction_date: string;
+  movement_id: number;
+  movement_kind: 'transaction' | 'transfer';
+};
 type AccountsRepository = {
   findAll(): Promise<Account[]>;
   findMovementsThrough(date: string): Promise<AccountMovement[]>;
@@ -13,7 +19,7 @@ type AccountsRepository = {
 };
 
 const accountColumns =
-  'id, name, type, opening_balance, details, opening_balance_minor, reconciled_balance_minor, reconciled_at, reconciled_on, created_at';
+  'id, name, type, opening_balance, details, opening_balance_minor, reconciled_balance_minor, reconciled_at, reconciled_on, reconciled_transaction_id, reconciled_transfer_id, created_at';
 
 export function createAccountsRepository(db: SQLiteDBConnection): AccountsRepository {
   return {
@@ -24,13 +30,13 @@ export function createAccountsRepository(db: SQLiteDBConnection): AccountsReposi
     async findMovementsThrough(date: string): Promise<AccountMovement[]> {
       const { values } = await db.query(
         `SELECT account_id, CASE type WHEN 'income' THEN amount_minor ELSE -amount_minor END AS delta_minor,
-                transaction_date
+                transaction_date, id AS movement_id, 'transaction' AS movement_kind
          FROM transactions WHERE transaction_date <= ?
          UNION ALL
-         SELECT source_account_id, -amount_minor, transaction_date
+         SELECT source_account_id, -amount_minor, transaction_date, id, 'transfer'
          FROM account_transfers WHERE transaction_date <= ?
          UNION ALL
-         SELECT destination_account_id, amount_minor, transaction_date
+         SELECT destination_account_id, amount_minor, transaction_date, id, 'transfer'
          FROM account_transfers WHERE transaction_date <= ?`,
         [date, date, date],
       );
@@ -59,7 +65,11 @@ export function createAccountsRepository(db: SQLiteDBConnection): AccountsReposi
     },
     async reconcile(id: number, balanceMinor: number, reconciledAt: string, reconciledOn: string): Promise<boolean> {
       const { changes } = await db.run(
-        'UPDATE accounts SET reconciled_balance_minor = ?, reconciled_at = ?, reconciled_on = ? WHERE id = ?',
+        `UPDATE accounts
+         SET reconciled_balance_minor = ?, reconciled_at = ?, reconciled_on = ?,
+             reconciled_transaction_id = (SELECT COALESCE(MAX(id), 0) FROM transactions),
+             reconciled_transfer_id = (SELECT COALESCE(MAX(id), 0) FROM account_transfers)
+         WHERE id = ?`,
         [balanceMinor, reconciledAt, reconciledOn, id],
         true,
       );

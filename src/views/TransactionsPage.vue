@@ -55,7 +55,7 @@
               <select id="transaction-account" v-model="form.accountId" required @change="ensureDistinctAccounts">
                 <option :value="null" disabled>Choose an account</option>
                 <option v-for="account in accounts" :key="account.id" :value="account.id">
-                  {{ account.name }}
+                  {{ accountOptionLabel(account) }}
                 </option>
               </select>
 
@@ -64,7 +64,7 @@
                 <select id="transaction-destination" v-model="form.destinationAccountId" required>
                   <option :value="null" disabled>Choose a destination account</option>
                   <option v-for="account in destinationAccounts" :key="account.id" :value="account.id">
-                    {{ account.name }}
+                    {{ accountOptionLabel(account) }}
                   </option>
                 </select>
               </template>
@@ -215,6 +215,14 @@ const form = reactive<EntryForm>({
 
 const availableCategories = computed(() => categories.value.filter((category) => category.type === form.type));
 const destinationAccounts = computed(() => accounts.value.filter((account) => account.id !== form.accountId));
+const accountNameCounts = computed(() => {
+  const counts = new Map<string, number>();
+  for (const account of accounts.value) {
+    const name = account.name.trim().toLocaleLowerCase();
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return counts;
+});
 const isTransfer = computed(() => form.type === 'transfer');
 const amountPrefix = { income: '+', expense: '−', transfer: '' };
 const entryAppearance = {
@@ -250,8 +258,19 @@ function entryTitle(entry: Entry): string {
 
 function accountLabel(entry: Entry): string {
   return entry.type === 'transfer'
-    ? `${entry.source_account_name} → ${entry.destination_account_name}`
-    : entry.account_name;
+    ? `${accountLabelById(entry.source_account_id, entry.source_account_name)} → ${accountLabelById(entry.destination_account_id, entry.destination_account_name)}`
+    : accountLabelById(entry.account_id, entry.account_name);
+}
+
+function accountOptionLabel(account: Account): string {
+  return (accountNameCounts.value.get(account.name.trim().toLocaleLowerCase()) ?? 0) > 1
+    ? `${account.name} · ${account.type} · #${account.id}`
+    : account.name;
+}
+
+function accountLabelById(id: number, fallback: string): string {
+  const account = accounts.value.find((row) => row.id === id);
+  return account ? accountOptionLabel(account) : fallback;
 }
 
 const dateFormatter = new Intl.DateTimeFormat('en-TZ', { dateStyle: 'medium', timeZone: 'UTC' });

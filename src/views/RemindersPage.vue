@@ -29,6 +29,10 @@
     </form>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="loading" role="status">Loading reminders…</p>
+    <div v-else-if="loadFailed" class="panel fields">
+      <p role="alert">Could not load reminders.</p>
+      <ion-button fill="outline" @click="load">Try again</ion-button>
+    </div>
     <template v-else>
       <p v-if="!reminders.length && !dueDebts.length">
         Set a reminder for salary or bills. Debt due dates appear here when a balance is outstanding.
@@ -102,8 +106,10 @@ const reminders = ref<Reminder[]>([]);
 const debts = ref<TrackerSummary[]>([]);
 const editor = ref<(ReminderInput & { id: number | null }) | null>(null);
 const loading = ref(true);
+const loadFailed = ref(false);
 const error = ref('');
 const busy = ref(false);
+let latestLoad = 0;
 const dueDebts = computed(() =>
   debts.value.filter(
     (debt) => debt.due_on && debt.due_on <= today.value && debt.totalMinor < BigInt(debt.target_minor ?? 0),
@@ -111,14 +117,20 @@ const dueDebts = computed(() =>
 );
 
 async function load() {
+  const request = ++latestLoad;
   loading.value = true;
+  loadFailed.value = false;
+  error.value = '';
   today.value = localDateString();
   try {
-    [reminders.value, debts.value] = await Promise.all([service.list(), debtService.list()]);
+    const [schedules, debtRows] = await Promise.all([service.list(), debtService.list()]);
+    if (request !== latestLoad) return;
+    reminders.value = schedules;
+    debts.value = debtRows;
   } catch {
-    error.value = 'Could not load reminders.';
+    if (request === latestLoad) loadFailed.value = true;
   } finally {
-    loading.value = false;
+    if (request === latestLoad) loading.value = false;
   }
 }
 

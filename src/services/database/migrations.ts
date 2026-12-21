@@ -179,6 +179,13 @@ const migrations: Migration[] = [
         ON salary_plan_allocations (plan_id);
     `,
   },
+  {
+    version: 11,
+    sql: `
+      ALTER TABLE accounts ADD COLUMN reconciled_transaction_id INTEGER;
+      ALTER TABLE accounts ADD COLUMN reconciled_transfer_id INTEGER;
+    `,
+  },
 ];
 
 export const CURRENT_DATABASE_VERSION = migrations.at(-1)?.version ?? 0;

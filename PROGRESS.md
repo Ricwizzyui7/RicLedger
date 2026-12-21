@@ -1,5 +1,13 @@
 # RicLedger progress
 
+## Balance check-in (21 December 2026)
+
+- Account cards show the last local reconciliation date, **Not reconciled yet** for an account without a reconciliation, or an unavailable-date message for an incomplete older record. The date comes from the stored local day, with the existing timestamp fallback for older records. Known opening balances alone are not labeled reconciled. No migration or existing balance data changed.
+- The dashboard shows how many accounts have been reconciled at least once and links directly to one account's reconciliation form. It suggests an unreconciled account first, then the account with the oldest available reconciliation date. The action only opens the form; saving remains a separate step.
+- Lint, the TypeScript checked production build, 49 unit tests and all 12 Playwright browser tests passed. The reconciliation browser test covers the Dar es Salaam date across a UTC boundary, later transactions, reload, and the direct dashboard action. Lint now ignores generated `.qa-artifacts` files.
+- On the offline Android 37 emulator, the separate `.qa` app opened the form from the dashboard, saved a synthetic reconciliation in `ricledger_test_android`, displayed **Last reconciled 21 Dec 2026**, and retained that date after force-stop and relaunch. The emulator was shut down afterward. The Galaxy release installation remains untested.
+- Rebuilt the signed production APK after QA: `android/app/build/outputs/apk/release/app-release.apk` (SHA-256 `30EE71EDBE0A04B58BCFA1A37F6AAEC0A1585A2B2CC07EB95008E72866540637`). The offline Gradle release build passed, `apksigner` verified the existing release certificate, and all 79 packaged web assets matched the production build. The package is `io.ionic.starter`, version code 2 and version name 1.0.0. This APK supersedes the Backup Safety build below; follow `RELEASE.md` before replacing the installed Galaxy debug app.
+
 ## Backup Safety Check (21 December 2026)
 
 - Added a separate read-only **Check backup file** action. It decrypts and validates a selected backup, shows the compatible ledger version and account, transaction and transfer counts, and does not open the restore confirmation or change the ledger. **Review for restore** remains a separate action.

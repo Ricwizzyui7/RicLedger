@@ -8,6 +8,8 @@ export type Account = {
   reconciled_balance_minor: number | null;
   reconciled_at: string | null;
   reconciled_on: string | null;
+  reconciled_transaction_id: number | null;
+  reconciled_transfer_id: number | null;
   created_at: string;
 };
 

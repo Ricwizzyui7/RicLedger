@@ -1,6 +1,6 @@
 <template>
   <ion-page>
-    <ion-header class="ion-no-border">
+    <ion-header class="ion-no-border" :inert="dialogOpen">
       <ion-toolbar>
         <ion-title role="heading" aria-level="1">Accounts</ion-title>
         <ion-buttons slot="end">
@@ -13,11 +13,11 @@
     </ion-header>
 
     <ion-content class="accounts-content">
-      <div class="account-grid">
+      <div class="account-grid" :inert="dialogOpen">
         <p v-if="loading" class="message-card" role="status">Loading your accounts…</p>
         <section v-else-if="loadFailed" class="message-card ledger-card">
           <p role="alert">Could not load accounts.</p>
-          <ion-button fill="outline" @click="refreshAccounts">Try again</ion-button>
+          <ion-button fill="outline" @click="refreshAndHandleRequest">Try again</ion-button>
         </section>
         <section v-else-if="accounts.length === 0" class="empty-state ledger-card">
           <account-icon type="Wallet" />
@@ -27,7 +27,7 @@
         </section>
 
         <ion-card
-          v-for="account in !loading && !loadFailed ? accounts : []"
+          v-for="account in !loading && !loadFailed ? accountCards : []"
           :key="account.id"
           class="account-card ledger-card"
         >
@@ -46,8 +46,22 @@
                 {{ formatTzs(account.balanceMinor) }}
               </p>
             </div>
+            <p class="reconciliation-status" :class="{ pending: account.reconciled_balance_minor === null }">
+              <ion-icon :icon="calendarOutline" aria-hidden="true" />
+              <template v-if="account.reconciliationDate">
+                Last reconciled
+                <time :datetime="account.reconciliationDay ?? undefined">{{ account.reconciliationDate }}</time>
+              </template>
+              <template v-else-if="account.reconciled_balance_minor === null">Not reconciled yet</template>
+              <template v-else>Reconciliation date unavailable</template>
+            </p>
             <p v-if="account.details" class="account-details">{{ account.details }}</p>
-            <ion-button class="reconcile-button" fill="outline" @click="startReconcile(account)">
+            <ion-button
+              class="reconcile-button"
+              fill="outline"
+              :data-reconcile-id="account.id"
+              @click="startReconcile(account)"
+            >
               <ion-icon slot="start" :icon="checkmarkCircleOutline" aria-hidden="true" />
               Reconcile balance
             </ion-button>
@@ -56,10 +70,20 @@
       </div>
 
       <div v-if="formOpen" class="form-backdrop">
-        <form class="account-form" @submit.prevent="saveAccount">
+        <form
+          ref="accountDialog"
+          class="account-form"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="account-dialog-title"
+          @keydown="onDialogKeydown($event, 'account')"
+          @submit.prevent="saveAccount"
+        >
           <div class="form-heading">
-            <h2>{{ editing ? 'Edit account' : 'Add account' }}</h2>
-            <ion-button fill="clear" type="button" @click="formOpen = false">Close</ion-button>
+            <h2 id="account-dialog-title" ref="accountDialogHeading" tabindex="-1">
+              {{ editing ? 'Edit account' : 'Add account' }}
+            </h2>
+            <ion-button fill="clear" type="button" :disabled="saving" @click="closeAccountForm">Close</ion-button>
           </div>
           <label
             >Account name<ion-input
@@ -95,20 +119,40 @@
               :required="editing === null"
               inputmode="numeric"
           /></label>
-          <p v-if="formError" class="form-error">{{ formError }}</p>
+          <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
           <div class="form-actions">
-            <ion-button fill="clear" type="button" @click="formOpen = false">Cancel</ion-button>
+            <ion-button fill="clear" type="button" :disabled="saving" @click="closeAccountForm">Cancel</ion-button>
             <ion-button type="submit" :disabled="saving">{{ saving ? 'Saving…' : 'Save account' }}</ion-button>
           </div>
         </form>
       </div>
 
       <div v-if="reconciling" class="form-backdrop">
-        <form class="account-form" @submit.prevent="saveReconciliation">
+        <form
+          ref="reconciliationDialog"
+          class="account-form"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reconciliation-dialog-title"
+          aria-describedby="reconciliation-instructions"
+          @keydown="onDialogKeydown($event, 'reconciliation')"
+          @submit.prevent="saveReconciliation"
+        >
           <div class="form-heading">
-            <h2>Reconcile {{ reconciling.name }}</h2>
+            <h2 id="reconciliation-dialog-title" ref="reconciliationDialogHeading" tabindex="-1">
+              Reconcile {{ reconciling.name }}
+            </h2>
           </div>
-          <p class="subheading">Enter the balance as of today. Only entries dated after today will change it.</p>
+          <p id="reconciliation-instructions" class="subheading">
+            Compare with your actual cash, bank, or wallet balance. This check uses
+            <time :datetime="reconcileDay">{{ formatReconciliationDay(reconcileDay) }}</time>
+            as its date. Entries added afterward for this date or later will change the balance; earlier-dated entries
+            remain in history.
+          </p>
+          <div class="balance-comparison">
+            <span>Ledger balance now</span>
+            <strong>{{ formatTzs(reconciling.balanceMinor) }}</strong>
+          </div>
           <label
             >Observed balance (whole TZS)<ion-input
               :value="reconcileAmount"
@@ -119,9 +163,10 @@
               required
               inputmode="numeric"
           /></label>
-          <p v-if="formError" class="form-error">{{ formError }}</p>
+          <p class="comparison-result" aria-live="polite">{{ comparisonText }}</p>
+          <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
           <div class="form-actions">
-            <ion-button fill="clear" type="button" @click="reconciling = null">Cancel</ion-button>
+            <ion-button fill="clear" type="button" :disabled="saving" @click="closeReconciliation">Cancel</ion-button>
             <ion-button type="submit" :disabled="saving">Save balance</ion-button>
           </div>
         </form>
@@ -146,21 +191,38 @@ import {
   IonToolbar,
   onIonViewWillEnter,
 } from '@ionic/vue';
-import { addOutline, checkmarkCircleOutline } from 'ionicons/icons';
-import { reactive, ref } from 'vue';
+import { addOutline, calendarOutline, checkmarkCircleOutline } from 'ionicons/icons';
+import { computed, nextTick, reactive, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 
 import {
   AccountInputError,
   createAccountsService,
+  formatReconciliationDay,
   formatTzs,
+  reconciliationDay,
   type AccountInput,
   type AccountWithBalance,
 } from '../services/accounts';
 import type { Account } from '../services/database/types';
+import { localDateString } from '../services/localDate';
+import { amountsHidden } from '../services/privacy';
 import AccountIcon from './AccountIcon.vue';
 
 const service = createAccountsService();
+const route = useRoute();
+const router = useRouter();
 const accounts = ref<AccountWithBalance[]>([]);
+const accountCards = computed(() =>
+  accounts.value.map((account) => {
+    const day = account.reconciled_balance_minor === null ? null : reconciliationDay(account);
+    return {
+      ...account,
+      reconciliationDay: day,
+      reconciliationDate: day ? formatReconciliationDay(day) : null,
+    };
+  }),
+);
 const balanceLabels = {
   opening: 'Opening balance',
   recorded: 'Recorded balance',
@@ -171,9 +233,16 @@ const saving = ref(false);
 const loadFailed = ref(false);
 const formError = ref('');
 const formOpen = ref(false);
+const dialogOpen = computed(() => formOpen.value || reconciling.value !== null);
 const editing = ref<number | null>(null);
-const reconciling = ref<Account | null>(null);
+const reconciling = ref<AccountWithBalance | null>(null);
 const reconcileAmount = ref('');
+const reconcileDay = ref(localDateString());
+const accountDialog = ref<HTMLFormElement | null>(null);
+const reconciliationDialog = ref<HTMLFormElement | null>(null);
+const accountDialogHeading = ref<HTMLElement | null>(null);
+const reconciliationDialogHeading = ref<HTMLElement | null>(null);
+let focusReturnTarget: HTMLElement | null = null;
 const form = reactive({ name: '', type: '', details: '', openingBalanceTzs: '0' });
 
 function inputValue(event: Event): string {
@@ -214,6 +283,89 @@ function parseWholeTzs(value: string, requiredMessage: string | null): number | 
   return amount;
 }
 
+const observedMinor = computed(() => {
+  try {
+    const amount = parseWholeTzs(reconcileAmount.value, null);
+    return amount === null ? null : BigInt(amount) * 100n;
+  } catch {
+    return null;
+  }
+});
+
+const comparisonText = computed(() => {
+  if (!reconcileAmount.value.trim()) return 'Enter the actual balance to compare with RicLedger.';
+  if (observedMinor.value === null) return 'Enter a non-negative whole TZS amount to compare.';
+  const ledgerMinor = reconciling.value?.balanceMinor;
+  if (ledgerMinor == null) return 'This will set the account balance for the check date.';
+  if (amountsHidden.value) return 'Difference hidden by your Privacy setting.';
+  const difference = observedMinor.value - ledgerMinor;
+  if (difference === 0n) return 'Observed balance matches the ledger balance.';
+  return difference > 0n
+    ? `Observed balance is ${formatTzs(difference)} higher than the ledger.`
+    : `Observed balance is ${formatTzs(-difference)} lower than the ledger.`;
+});
+
+function rememberFocus() {
+  focusReturnTarget = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+}
+
+function focusDialog(kind: 'account' | 'reconciliation') {
+  void nextTick(() => {
+    (kind === 'account' ? accountDialogHeading.value : reconciliationDialogHeading.value)?.focus();
+  });
+}
+
+async function restoreFocus(reconciliationAccountId?: number) {
+  await nextTick();
+  const fallback = reconciliationAccountId
+    ? document.querySelector<HTMLElement>(`[data-reconcile-id="${reconciliationAccountId}"]`)
+    : document.querySelector<HTMLElement>('.add-account');
+  const target = reconciliationAccountId ? fallback : focusReturnTarget?.isConnected ? focusReturnTarget : fallback;
+  target?.focus();
+  focusReturnTarget = null;
+}
+
+function closeAccountForm() {
+  formOpen.value = false;
+  void restoreFocus();
+}
+
+function closeReconciliation() {
+  const accountId = reconciling.value?.id;
+  reconciling.value = null;
+  void restoreFocus(accountId);
+}
+
+function onDialogKeydown(event: KeyboardEvent, kind: 'account' | 'reconciliation') {
+  if (event.key === 'Escape') {
+    if (saving.value) return;
+    event.preventDefault();
+    if (kind === 'account') closeAccountForm();
+    else closeReconciliation();
+    return;
+  }
+  if (event.key !== 'Tab') return;
+  const dialog = kind === 'account' ? accountDialog.value : reconciliationDialog.value;
+  if (!dialog) return;
+  const focusable = Array.from(
+    dialog.querySelectorAll<HTMLElement>(
+      'ion-button:not([disabled]), ion-input:not([disabled]), ion-textarea:not([disabled]), button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled])',
+    ),
+  );
+  const first = focusable[0];
+  const last = focusable.at(-1);
+  if (!first || !last) return;
+  const active = document.activeElement;
+  const heading = kind === 'account' ? accountDialogHeading.value : reconciliationDialogHeading.value;
+  if (event.shiftKey && (active === first || active === heading)) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
 async function refreshAccounts() {
   loading.value = true;
   loadFailed.value = false;
@@ -226,16 +378,35 @@ async function refreshAccounts() {
   }
 }
 
-onIonViewWillEnter(refreshAccounts);
+async function refreshAndHandleRequest() {
+  await refreshAccounts();
+  if (loadFailed.value || route.query.reconcile === undefined) return;
+
+  const requested = route.query.reconcile;
+  const id = typeof requested === 'string' && /^[1-9]\d*$/.test(requested) ? Number(requested) : NaN;
+  const account = Number.isSafeInteger(id) ? accounts.value.find((item) => item.id === id) : undefined;
+  if (account) startReconcile(account);
+
+  const query = { ...route.query };
+  delete query.reconcile;
+  await router.replace({ name: 'Accounts', query });
+}
+
+onIonViewWillEnter(refreshAndHandleRequest);
 
 function startCreate() {
+  rememberFocus();
+  reconciling.value = null;
   editing.value = null;
   Object.assign(form, { name: '', type: '', details: '', openingBalanceTzs: '0' });
   formError.value = '';
   formOpen.value = true;
+  focusDialog('account');
 }
 
 function startEdit(account: Account) {
+  rememberFocus();
+  reconciling.value = null;
   editing.value = account.id;
   Object.assign(form, {
     name: account.name,
@@ -246,6 +417,7 @@ function startEdit(account: Account) {
   });
   formError.value = '';
   formOpen.value = true;
+  focusDialog('account');
 }
 
 async function saveAccount() {
@@ -261,8 +433,8 @@ async function saveAccount() {
     };
     if (editing.value === null) await service.create(input);
     else await service.update(editing.value, input);
-    formOpen.value = false;
     await refreshAccounts();
+    closeAccountForm();
   } catch (error) {
     formError.value = error instanceof AccountInputError ? error.message : 'Could not save account.';
   } finally {
@@ -271,10 +443,13 @@ async function saveAccount() {
 }
 
 function startReconcile(account: AccountWithBalance) {
+  rememberFocus();
+  formOpen.value = false;
   reconciling.value = account;
-  const minor = account.balanceMinor === null ? NaN : Number(account.balanceMinor);
-  reconcileAmount.value = Number.isSafeInteger(minor) && minor >= 0 ? String(Math.round(minor / 100)) : '';
+  reconcileAmount.value = '';
+  reconcileDay.value = localDateString();
   formError.value = '';
+  focusDialog('reconciliation');
 }
 
 async function saveReconciliation() {
@@ -282,11 +457,16 @@ async function saveReconciliation() {
   saving.value = true;
   formError.value = '';
   try {
+    const today = localDateString();
+    if (today !== reconcileDay.value) {
+      reconcileDay.value = today;
+      throw new AccountInputError('The date changed. Review the new date and save again.');
+    }
     const amount = parseWholeTzs(reconcileAmount.value, 'Observed balance is required');
     if (amount === null) throw new AccountInputError('Observed balance is required');
     await service.reconcile(reconciling.value.id, amount);
-    reconciling.value = null;
     await refreshAccounts();
+    closeReconciliation();
   } catch (error) {
     formError.value = error instanceof AccountInputError ? error.message : 'Could not save balance.';
   } finally {
@@ -310,6 +490,39 @@ async function saveReconciliation() {
   color: var(--ledger-muted);
   line-height: 1.5;
   margin: 8px 0 0;
+}
+
+.subheading time {
+  color: var(--ledger-ink);
+  font-weight: 700;
+}
+
+.balance-comparison {
+  align-items: baseline;
+  background: var(--ledger-tint);
+  border-radius: 14px;
+  color: var(--ledger-ink);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  justify-content: space-between;
+  padding: 12px 14px;
+}
+
+.balance-comparison span {
+  color: var(--ledger-muted);
+  font-size: var(--ledger-text-small);
+}
+
+.balance-comparison strong {
+  overflow-wrap: anywhere;
+}
+
+.comparison-result {
+  color: var(--ledger-muted);
+  font-size: var(--ledger-text-small);
+  line-height: 1.45;
+  margin: 0;
 }
 
 .account-grid {
@@ -406,6 +619,38 @@ async function saveReconciliation() {
   color: var(--ledger-muted);
   font-size: var(--ledger-text-card);
   letter-spacing: normal;
+}
+
+.reconciliation-status {
+  align-items: center;
+  align-self: start;
+  background: var(--ledger-canvas);
+  border: 1px solid var(--ledger-line);
+  border-radius: 999px;
+  box-sizing: border-box;
+  color: var(--ledger-muted);
+  display: inline-flex;
+  flex-wrap: wrap;
+  font-size: var(--ledger-text-small);
+  gap: 5px;
+  line-height: 1.3;
+  margin: 0;
+  max-width: 100%;
+  padding: 7px 10px;
+}
+
+.reconciliation-status.pending {
+  background: var(--ledger-warm-tint);
+  color: var(--ledger-warm);
+}
+
+.reconciliation-status ion-icon {
+  flex: none;
+  font-size: 16px;
+}
+
+.reconciliation-status time {
+  font-weight: 650;
 }
 
 .account-topline ion-button,
