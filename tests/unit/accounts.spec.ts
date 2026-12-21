@@ -19,7 +19,7 @@ const account: Account = {
 
 function fakeDatabase(values: Account[] = [account]) {
   return {
-    run: vi.fn().mockResolvedValue({ changes: { lastId: 7 } }),
+    run: vi.fn().mockResolvedValue({ changes: { lastId: 7, changes: 1 } }),
     query: vi.fn().mockResolvedValue({ values }),
   } as unknown as SQLiteDBConnection;
 }
@@ -78,6 +78,16 @@ describe('account management service', () => {
     expect(params?.[2]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
+  test('reports an account that disappeared instead of claiming its edit or reconciliation was saved', async () => {
+    const db = fakeDatabase();
+    vi.mocked(db.run).mockResolvedValue({ changes: { changes: 0 } });
+    const service = createAccountsService(db);
+    await expect(service.update(7, input)).rejects.toThrow('no longer exists');
+    await expect(service.reconcile(7, 901)).rejects.toThrow('no longer exists');
+    await expect(service.update(0, input)).rejects.toThrow('no longer exists');
+    expect(db.run).toHaveBeenCalledTimes(2);
+  });
+
   test('uses known opening balances and applies only later movements after reconciliation', async () => {
     const legacy = { ...account, id: 8, opening_balance_minor: null };
     const reconciled = {
@@ -118,6 +128,30 @@ describe('account management service', () => {
       '2026-12-01',
       '2026-12-01',
       '2026-12-01',
+    ]);
+  });
+
+  test('does not use a later reconciliation for an earlier balance date', async () => {
+    const reconciled = {
+      ...account,
+      reconciled_balance_minor: 15000,
+      reconciled_on: '2026-12-01',
+    };
+    const legacy = { ...reconciled, id: 8, opening_balance_minor: null };
+    const db = fakeDatabase();
+    vi.mocked(db.query)
+      .mockResolvedValueOnce({ values: [reconciled, legacy] })
+      .mockResolvedValueOnce({
+        values: [
+          { account_id: 7, delta_minor: 1000, transaction_date: '2026-11-28' },
+          { account_id: 7, delta_minor: 2000, transaction_date: '2026-11-30' },
+          { account_id: 8, delta_minor: 2000, transaction_date: '2026-11-30' },
+        ],
+      });
+    const results = await createAccountsService(db).listWithBalances('2026-11-30');
+    expect(results.map((row) => [row.balanceSource, row.balanceMinor])).toEqual([
+      ['recorded', 8000n],
+      ['opening', null],
     ]);
   });
 

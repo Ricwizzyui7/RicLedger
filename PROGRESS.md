@@ -1,5 +1,12 @@
 # RicLedger progress
 
+## Data reliability follow-up (19 December 2026)
+
+- Account edits and reconciliations now check whether SQLite actually updated a row. If the account no longer exists, saving stays open and shows a clear error instead of appearing successful.
+- Historical balance requests before a reconciliation date now use the confirmed opening balance and movements through the requested date. Legacy opening balances remain unknown.
+- The Accounts screen shows a retry action when account data fails to load, without presenting an empty ledger or raw database errors.
+- Verification: 47 unit tests, 12 isolated browser tests, and the production web build passed. Android saving was not retested because no device was connected. The production `ricledger` database was not opened by tests.
+
 ## Current phase — Release preparation (17 December 2026)
 
 - Added a monthly salary allocation plan for existing accounts. Plans store whole-TZS amounts as integer minor units, show allocated and remaining amounts, and never change ledger balances or create transactions. Additive migration 10 adds only the plan tables. Encrypted version 9 backups remain restorable after this migration.

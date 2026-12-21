@@ -4,7 +4,7 @@
       <ion-toolbar>
         <ion-title role="heading" aria-level="1">Accounts</ion-title>
         <ion-buttons slot="end">
-          <ion-button class="add-account" @click="startCreate">
+          <ion-button class="add-account" :disabled="loading || loadFailed" @click="startCreate">
             <ion-icon slot="start" :icon="addOutline" aria-hidden="true" />
             Add
           </ion-button>
@@ -14,10 +14,11 @@
 
     <ion-content class="accounts-content">
       <div class="account-grid">
-        <ion-card v-if="errorMessage" color="danger" class="message-card">
-          <ion-card-content role="alert">{{ errorMessage }}</ion-card-content>
-        </ion-card>
         <p v-if="loading" class="message-card" role="status">Loading your accounts…</p>
+        <section v-else-if="loadFailed" class="message-card ledger-card">
+          <p role="alert">Could not load accounts.</p>
+          <ion-button fill="outline" @click="refreshAccounts">Try again</ion-button>
+        </section>
         <section v-else-if="accounts.length === 0" class="empty-state ledger-card">
           <account-icon type="Wallet" />
           <h2>Start with your first account</h2>
@@ -25,7 +26,11 @@
           <ion-button @click="startCreate">Add account</ion-button>
         </section>
 
-        <ion-card v-for="account in accounts" :key="account.id" class="account-card ledger-card">
+        <ion-card
+          v-for="account in !loading && !loadFailed ? accounts : []"
+          :key="account.id"
+          class="account-card ledger-card"
+        >
           <ion-card-content>
             <div class="account-topline">
               <account-icon :type="account.type" />
@@ -144,7 +149,13 @@ import {
 import { addOutline, checkmarkCircleOutline } from 'ionicons/icons';
 import { reactive, ref } from 'vue';
 
-import { createAccountsService, formatTzs, type AccountInput, type AccountWithBalance } from '../services/accounts';
+import {
+  AccountInputError,
+  createAccountsService,
+  formatTzs,
+  type AccountInput,
+  type AccountWithBalance,
+} from '../services/accounts';
 import type { Account } from '../services/database/types';
 import AccountIcon from './AccountIcon.vue';
 
@@ -157,7 +168,7 @@ const balanceLabels = {
 };
 const loading = ref(true);
 const saving = ref(false);
-const errorMessage = ref('');
+const loadFailed = ref(false);
 const formError = ref('');
 const formOpen = ref(false);
 const editing = ref<number | null>(null);
@@ -187,29 +198,29 @@ function setReconcileAmount(event: Event) {
   reconcileAmount.value = inputValue(event);
 }
 
-function parseWholeTzs(value: string, required: boolean): number | null {
+function parseWholeTzs(value: string, requiredMessage: string | null): number | null {
   const normalized = value.trim();
   if (!normalized) {
-    if (required) throw new Error('Opening balance is required');
+    if (requiredMessage) throw new AccountInputError(requiredMessage);
     return null;
   }
   if (!/^\d+$/.test(normalized)) {
-    throw new Error('Balance must be a non-negative whole TZS amount');
+    throw new AccountInputError('Balance must be a non-negative whole TZS amount');
   }
   const amount = Number(normalized);
   if (!Number.isSafeInteger(amount) || !Number.isSafeInteger(amount * 100)) {
-    throw new Error('Balance is outside the supported range');
+    throw new AccountInputError('Balance is outside the supported range');
   }
   return amount;
 }
 
 async function refreshAccounts() {
   loading.value = true;
+  loadFailed.value = false;
   try {
     accounts.value = await service.listWithBalances();
-    errorMessage.value = '';
-  } catch (error) {
-    errorMessage.value = `Could not load accounts: ${String(error)}`;
+  } catch {
+    loadFailed.value = true;
   } finally {
     loading.value = false;
   }
@@ -243,14 +254,17 @@ async function saveAccount() {
   try {
     const input: AccountInput = {
       ...form,
-      openingBalanceTzs: parseWholeTzs(form.openingBalanceTzs, editing.value === null),
+      openingBalanceTzs: parseWholeTzs(
+        form.openingBalanceTzs,
+        editing.value === null ? 'Opening balance is required' : null,
+      ),
     };
     if (editing.value === null) await service.create(input);
     else await service.update(editing.value, input);
     formOpen.value = false;
     await refreshAccounts();
   } catch (error) {
-    formError.value = String(error);
+    formError.value = error instanceof AccountInputError ? error.message : 'Could not save account.';
   } finally {
     saving.value = false;
   }
@@ -268,13 +282,13 @@ async function saveReconciliation() {
   saving.value = true;
   formError.value = '';
   try {
-    const amount = parseWholeTzs(reconcileAmount.value, true);
-    if (amount === null) throw new Error('Observed balance is required');
+    const amount = parseWholeTzs(reconcileAmount.value, 'Observed balance is required');
+    if (amount === null) throw new AccountInputError('Observed balance is required');
     await service.reconcile(reconciling.value.id, amount);
     reconciling.value = null;
     await refreshAccounts();
   } catch (error) {
-    formError.value = String(error);
+    formError.value = error instanceof AccountInputError ? error.message : 'Could not save balance.';
   } finally {
     saving.value = false;
   }

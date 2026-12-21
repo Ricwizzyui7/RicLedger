@@ -9,7 +9,7 @@ function fakeDatabase() {
   return {
     getVersion: vi.fn().mockResolvedValue({ version: 0 }),
     execute: vi.fn().mockResolvedValue({}),
-    run: vi.fn().mockResolvedValue({ changes: { lastId: 7 } }),
+    run: vi.fn().mockResolvedValue({ changes: { lastId: 7, changes: 1 } }),
     query: vi.fn().mockResolvedValue({
       values: [
         {
@@ -162,24 +162,35 @@ describe('typed repositories', () => {
   test('updates fields, reconciles balances and handles missing rows or IDs', async () => {
     const db = fakeDatabase();
     const repo = createAccountsRepository(db);
-    await repo.update(7, {
-      name: 'Renamed',
-      type: 'bank',
-      details: 'updated',
-      opening_balance_minor: 9300,
-    });
+    expect(
+      await repo.update(7, {
+        name: 'Renamed',
+        type: 'bank',
+        details: 'updated',
+        opening_balance_minor: 9300,
+      }),
+    ).toBe(true);
     expect(db.run).toHaveBeenCalledWith(
       'UPDATE accounts SET name = ?, type = ?, details = ?, opening_balance_minor = ? WHERE id = ?',
       ['Renamed', 'bank', 'updated', 9300, 7],
       true,
     );
-    await repo.reconcile(7, 12000, '2026-12-01T00:00:00.000Z', '2026-12-01');
+    expect(await repo.reconcile(7, 12000, '2026-12-01T00:00:00.000Z', '2026-12-01')).toBe(true);
     expect(db.run).toHaveBeenLastCalledWith(
       'UPDATE accounts SET reconciled_balance_minor = ?, reconciled_at = ?, reconciled_on = ? WHERE id = ?',
       [12000, '2026-12-01T00:00:00.000Z', '2026-12-01', 7],
       true,
     );
     vi.mocked(db.run).mockResolvedValue({ changes: {} });
+    expect(
+      await repo.update(999, {
+        name: 'Missing',
+        type: 'cash',
+        details: null,
+        opening_balance_minor: 0,
+      }),
+    ).toBe(false);
+    expect(await repo.reconcile(999, 0, '2026-12-01T00:00:00.000Z', '2026-12-01')).toBe(false);
     await expect(repo.create({ name: 'X', type: 'cash', details: null, opening_balance_minor: 0 })).rejects.toThrow(
       'no row ID',
     );

@@ -18,6 +18,8 @@ export type AccountWithBalance = Account & {
   balanceSource: 'opening' | 'recorded' | 'reconciled';
 };
 
+export class AccountInputError extends Error {}
+
 type AccountsService = {
   list(): Promise<Account[]>;
   listWithBalances(throughDate?: string): Promise<AccountWithBalance[]>;
@@ -39,7 +41,7 @@ export function toMinorUnits(tzs: number | null): number | null;
 export function toMinorUnits(tzs: number | null): number | null {
   if (tzs === null) return null;
   if (!Number.isSafeInteger(tzs) || tzs < 0 || !Number.isSafeInteger(tzs * 100)) {
-    throw new Error('Balance must be a non-negative whole TZS amount');
+    throw new AccountInputError('Balance must be a non-negative whole TZS amount');
   }
   return tzs * 100;
 }
@@ -48,9 +50,9 @@ function validateAccount(input: AccountInput, requireBalance: boolean): NewAccou
   const name = input.name.trim();
   const type = input.type.trim();
   const details = input.details.trim();
-  if (!name || !type) throw new Error('Account name and type are required');
+  if (!name || !type) throw new AccountInputError('Account name and type are required');
   if (requireBalance && input.openingBalanceTzs === null) {
-    throw new Error('Opening balance is required');
+    throw new AccountInputError('Opening balance is required');
   }
   return {
     name,
@@ -58,6 +60,12 @@ function validateAccount(input: AccountInput, requireBalance: boolean): NewAccou
     details: details || null,
     opening_balance_minor: toMinorUnits(input.openingBalanceTzs),
   };
+}
+
+function validateAccountId(id: number): void {
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new AccountInputError('This account no longer exists. Refresh accounts and try again.');
+  }
 }
 
 export function createAccountsService(connection?: SQLiteDBConnection): AccountsService {
@@ -69,11 +77,12 @@ export function createAccountsService(connection?: SQLiteDBConnection): Accounts
     async listWithBalances(throughDate = localDateString()): Promise<AccountWithBalance[]> {
       const accounts = repository();
       const [rows, movements] = await Promise.all([accounts.findAll(), accounts.findMovementsThrough(throughDate)]);
-      const cutoffs = new Map(
-        rows
-          .filter((account) => account.reconciled_balance_minor !== null)
-          .map((account) => [account.id, reconciliationDay(account)] as const),
-      );
+      const cutoffs = new Map<number, string | null>();
+      for (const account of rows) {
+        if (account.reconciled_balance_minor === null) continue;
+        const day = reconciliationDay(account);
+        if (day === null || day <= throughDate) cutoffs.set(account.id, day);
+      }
       // Sum each movement as an integer so a long history cannot lose precision.
       const totals = new Map<number, bigint>();
       for (const movement of movements) {
@@ -84,8 +93,9 @@ export function createAccountsService(connection?: SQLiteDBConnection): Accounts
       }
       return rows.map((account) => {
         const movement = totals.get(account.id);
-        const baseline = account.reconciled_balance_minor ?? account.opening_balance_minor;
-        const baselineSource = account.reconciled_balance_minor === null ? 'opening' : 'reconciled';
+        const reconciled = cutoffs.has(account.id);
+        const baseline = reconciled ? account.reconciled_balance_minor : account.opening_balance_minor;
+        const baselineSource = reconciled ? 'reconciled' : 'opening';
         return {
           ...account,
           balanceMinor: baseline === null ? null : BigInt(baseline) + (movement ?? BigInt(0)),
@@ -97,13 +107,19 @@ export function createAccountsService(connection?: SQLiteDBConnection): Accounts
       return repository().create(validateAccount(input, true));
     },
     async update(id: number, input: AccountInput): Promise<void> {
-      await repository().update(id, validateAccount(input, false));
+      validateAccountId(id);
+      if (!(await repository().update(id, validateAccount(input, false)))) {
+        throw new AccountInputError('This account no longer exists. Refresh accounts and try again.');
+      }
     },
     async reconcile(id: number, observedBalanceTzs: number): Promise<void> {
+      validateAccountId(id);
       const balanceMinor = toMinorUnits(observedBalanceTzs);
-      if (balanceMinor === null) throw new Error('Observed balance is required');
+      if (balanceMinor === null) throw new AccountInputError('Observed balance is required');
       const now = new Date();
-      await repository().reconcile(id, balanceMinor, now.toISOString(), localDateString(now));
+      if (!(await repository().reconcile(id, balanceMinor, now.toISOString(), localDateString(now)))) {
+        throw new AccountInputError('This account no longer exists. Refresh accounts and try again.');
+      }
     },
     currentBalance(account: Account): number | null {
       return account.reconciled_balance_minor ?? account.opening_balance_minor;

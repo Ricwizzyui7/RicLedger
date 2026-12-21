@@ -8,8 +8,8 @@ type AccountsRepository = {
   findMovementsThrough(date: string): Promise<AccountMovement[]>;
   create(account: NewAccount): Promise<number>;
   findById(id: number): Promise<Account | null>;
-  update(id: number, account: UpdateAccount): Promise<void>;
-  reconcile(id: number, balanceMinor: number, reconciledAt: string, reconciledOn: string): Promise<void>;
+  update(id: number, account: UpdateAccount): Promise<boolean>;
+  reconcile(id: number, balanceMinor: number, reconciledAt: string, reconciledOn: string): Promise<boolean>;
 };
 
 const accountColumns =
@@ -49,19 +49,21 @@ export function createAccountsRepository(db: SQLiteDBConnection): AccountsReposi
       const result = await db.query(`SELECT ${accountColumns} FROM accounts WHERE id = ?`, [id]);
       return (result.values?.[0] as Account | undefined) ?? null;
     },
-    async update(id: number, account: UpdateAccount): Promise<void> {
-      await db.run(
+    async update(id: number, account: UpdateAccount): Promise<boolean> {
+      const { changes } = await db.run(
         'UPDATE accounts SET name = ?, type = ?, details = ?, opening_balance_minor = ? WHERE id = ?',
         [account.name, account.type, account.details, account.opening_balance_minor, id],
         true,
       );
+      return changes?.changes === 1;
     },
-    async reconcile(id: number, balanceMinor: number, reconciledAt: string, reconciledOn: string): Promise<void> {
-      await db.run(
+    async reconcile(id: number, balanceMinor: number, reconciledAt: string, reconciledOn: string): Promise<boolean> {
+      const { changes } = await db.run(
         'UPDATE accounts SET reconciled_balance_minor = ?, reconciled_at = ?, reconciled_on = ? WHERE id = ?',
         [balanceMinor, reconciledAt, reconciledOn, id],
         true,
       );
+      return changes?.changes === 1;
     },
   };
 }
