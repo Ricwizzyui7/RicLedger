@@ -13,7 +13,13 @@ const nativeBackup = registerPlugin<{
 }>('RicLedgerBackup');
 
 type EncryptedBackup = { format: string; version: number; salt: string; iv: string; data: string };
-export type PreparedBackup = { rows: BackupRows; accounts: number; transactions: number; transfers: number };
+export type PreparedBackup = {
+  rows: BackupRows;
+  schemaVersion: number;
+  accounts: number;
+  transactions: number;
+  transfers: number;
+};
 
 function encodeBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -88,6 +94,7 @@ export async function prepareBackup(text: string, passphrase: string): Promise<P
   const rows = readBackupRows(data.rows, data.schema === 9);
   return {
     rows,
+    schemaVersion: data.schema,
     accounts: rows.accounts.length,
     transactions: rows.transactions.length,
     transfers: rows.account_transfers.length,

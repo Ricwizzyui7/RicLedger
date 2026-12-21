@@ -71,10 +71,37 @@ test('opens encrypted backups only with the passphrase and restores only to an e
 
   async function review(target: Page, password: string) {
     await target.getByLabel('Backup file', { exact: true }).setInputFiles(filename);
-    await target.getByLabel('Restore passphrase').fill(password);
-    await target.getByRole('button', { name: 'Review backup' }).click();
+    await target.getByLabel('Backup file passphrase').fill(password);
+    await target.getByRole('button', { name: 'Review for restore' }).click();
   }
 
+  async function checkBackup(target: Page, password: string) {
+    await target.getByLabel('Backup file', { exact: true }).setInputFiles(filename);
+    await target.getByLabel('Backup file passphrase').fill(password);
+    await target.getByRole('button', { name: 'Check backup file' }).click();
+  }
+
+  await checkBackup(page, 'Wrong test passphrase');
+  await expect(page.getByRole('alert')).toHaveText('Could not open this backup. Check the file and passphrase.');
+  await expect(page.getByText('Backup file checked.', { exact: false })).toHaveCount(0);
+  await checkBackup(page, passphrase);
+  await expect(page.getByRole('status')).toContainText('Backup file checked.');
+  await expect(page.getByRole('status')).toContainText('1 account');
+  await expect(page.getByRole('status')).toContainText('1 transaction');
+  await expect(page.getByRole('status')).toContainText('0 transfer');
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Dashboard' }).click();
+  await expect(page.getByRole('region', { name: 'Total balance' })).toContainText('TZS 120,000');
+  await expect(page.getByRole('region', { name: 'Backup safety' })).toContainText('Last checked on this device');
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Backup safety' })).toContainText('Last checked on this device');
+  await expect(page.getByRole('region', { name: 'Total balance' })).toContainText('TZS 120,000');
+
+  await page.getByRole('region', { name: 'Backup safety' }).getByRole('link', { name: 'Check backup file' }).click();
+  await expect(page).toHaveURL(/\/more\/backup\?action=check/);
+  await expect(page.getByRole('button', { name: 'Check backup file' })).toBeInViewport();
+
+  await page.goto('/more/backup');
   await review(page, passphrase);
   await page.getByRole('alertdialog').getByRole('button', { name: 'Restore', exact: true }).click();
   await expect(page.getByRole('alert')).toHaveText('Restore requires an empty ledger with only default categories.');

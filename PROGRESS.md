@@ -1,5 +1,20 @@
 # RicLedger progress
 
+## Backup Safety Check (21 December 2026)
+
+- Added a separate read-only **Check backup file** action. It decrypts and validates a selected backup, shows the compatible ledger version and account, transaction and transfer counts, and does not open the restore confirmation or change the ledger. **Review for restore** remains a separate action.
+- Added a dashboard Backup safety card with direct Save and Check links. It shows the last successful check date on this device and prompts another check after 30 days or when none has been recorded. Only the timestamp is stored locally; neither the passphrase nor decrypted backup data is kept as check status. The date does not claim the file still exists.
+- Lint, the TypeScript checked production build, 49 unit tests and all 12 Playwright browser tests passed. Browser tests used isolated `ricledger_test_*` databases. The new browser coverage checks a wrong passphrase, a successful check without a restore prompt on a nonempty ledger, an unchanged balance and a check date that survives reload. The card and check form were visually reviewed at narrow phone width.
+- On the offline Android 37 emulator, the separate `.qa` app opened a synthetic encrypted backup through Android's file picker. It showed the version and record counts without changing the existing test balance, and the check date remained after force-stop and relaunch. QA used only `ricledger_test_android`; the emulator was shut down afterward.
+- Rebuilt and signed the production APK after QA: `android/app/build/outputs/apk/release/app-release.apk` (SHA-256 `DCF57DF7D6A8C938E704F6AAC87C057E09B8A4326E79814C4E48DDEB154AA660`). The offline Gradle build passed, `apksigner` verified the existing release certificate, and all 79 packaged web assets matched the current production build. The APK has application ID `io.ionic.starter`, version code 2 and version name 1.0.0. This APK replaces the one recorded in the pre-install section below. It has not been installed on the Galaxy; follow `RELEASE.md` to protect the existing ledger before switching signing certificates.
+
+## Pre-install release verification (21 December 2026)
+
+- The previous signed release APK was built before the 19 December data reliability fixes. Rebuilt the production web assets, synced Capacitor Android and assembled a signed release APK offline from the current source. That APK had SHA-256 `587597EF4896120D1109BA1199487FC7DFF27BA41F23136CA24F67B14431DC1B` and was later replaced by the Backup Safety build above.
+- Lint, the TypeScript checked production build and 47 unit tests passed. All 12 Playwright browser tests passed using one worker and a separately started `e2e` Vite server. The default parallel Playwright run reported 12 successful cases but stalled during server shutdown, so it was interrupted and rerun with a clean exit. All automated database tests used names beginning `ricledger_test_`.
+- Rebuilt the separate `.qa` Android APK from current source and ran it on an Android 37 emulator in read-only mode with airplane mode enabled. The QA app used `ricledger_test_android`, opened offline, saved a synthetic expense, updated the displayed balance and retained both after force-stop and relaunch. Its database file did not have a plaintext SQLite header. The emulator was shut down after testing.
+- Rebuilt the signed production APK again after QA. The offline Gradle release build passed; `apksigner` verified its signature, certificate SHA-256 `AA:04:14:A4:C0:47:37:92:FB:58:2E:91:EE:0B:99:F4:B0:15:56:01:55:D3:EA:70:66:1C:83:80:83:53:04:5C`, application ID `io.ionic.starter`, version code 2 and version name 1.0.0. The QA emulator check does not replace testing installation, backup restore and persistence on the Galaxy. Follow `RELEASE.md` before replacing the installed debug app; the signed release has not been installed on the Galaxy.
+
 ## Data reliability follow-up (19 December 2026)
 
 - Account edits and reconciliations now check whether SQLite actually updated a row. If the account no longer exists, saving stays open and shows a clear error instead of appearing successful.

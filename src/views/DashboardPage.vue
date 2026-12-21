@@ -68,6 +68,28 @@
             </ul>
           </section>
         </template>
+        <section class="backup-safety ledger-card" aria-labelledby="backup-safety-title">
+          <span class="ledger-icon"><ion-icon :icon="shieldOutline" aria-hidden="true" /></span>
+          <div class="backup-safety-copy">
+            <h2 id="backup-safety-title">Backup safety</h2>
+            <p v-if="backupCheckedDate">
+              Last checked on this device:
+              <time :datetime="backupStatus.lastCheckedAt || undefined">{{ backupCheckedDate }}</time>.
+            </p>
+            <p v-else>No backup file checked on this device yet.</p>
+            <p v-if="backupStatus.reminderDue" class="backup-safety-reminder">
+              Check a file before relying on it for recovery.
+            </p>
+          </div>
+          <div class="backup-safety-actions">
+            <router-link class="backup-safety-primary" :to="{ name: 'Backup', query: { action: 'check' } }">
+              Check backup file
+            </router-link>
+            <router-link class="backup-safety-secondary" :to="{ name: 'Backup', query: { action: 'save' } }">
+              Save backup
+            </router-link>
+          </div>
+        </section>
         <section
           v-if="budgetAlerts || dueReminders"
           class="dashboard-alerts ledger-card"
@@ -98,11 +120,12 @@ import {
   onIonViewWillEnter,
   useIonRouter,
 } from '@ionic/vue';
-import { arrowDownOutline, arrowUpOutline, walletOutline } from 'ionicons/icons';
+import { arrowDownOutline, arrowUpOutline, shieldOutline, walletOutline } from 'ionicons/icons';
 import { computed, ref } from 'vue';
 
 import { createAccountsService, formatTzs } from '../services/accounts';
 import type { AccountWithBalance } from '../services/accounts';
+import { getBackupCheckStatus } from '../services/backupCheckStatus';
 import { createBudgetsService } from '../services/budgets';
 import type { CategoryType } from '../services/database/types';
 import { localDateString } from '../services/localDate';
@@ -121,6 +144,14 @@ const loading = ref(true);
 const loadFailed = ref(false);
 const budgetAlerts = ref(0);
 const dueReminders = ref(0);
+const backupStatus = ref(getBackupCheckStatus());
+
+const backupCheckedDate = computed(() => {
+  if (!backupStatus.value.lastCheckedAt) return null;
+  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }).format(
+    new Date(backupStatus.value.lastCheckedAt),
+  );
+});
 
 const balanceSummary = computed(() => {
   let total: bigint | null = null;
@@ -168,6 +199,7 @@ async function loadAlerts() {
 onIonViewWillEnter(() => {
   void loadAccounts();
   void loadAlerts();
+  backupStatus.value = getBackupCheckStatus();
 });
 
 function openEntry(type: CategoryType) {
@@ -339,6 +371,71 @@ p {
   display: grid;
   gap: 10px;
   padding: 16px;
+}
+
+.backup-safety {
+  align-items: start;
+  background: linear-gradient(135deg, var(--ledger-surface) 52%, var(--ledger-tint));
+  display: grid;
+  gap: 12px;
+  grid-template-columns: auto minmax(0, 1fr);
+  padding: 18px;
+}
+
+.backup-safety-copy {
+  display: grid;
+  gap: 4px;
+}
+
+.backup-safety h2 {
+  font-size: var(--ledger-text-heading);
+  font-weight: 700;
+}
+
+.backup-safety p {
+  color: var(--ledger-muted);
+  font-size: var(--ledger-text-small);
+  line-height: 1.45;
+}
+
+.backup-safety .backup-safety-reminder {
+  color: var(--ledger-ink);
+  font-weight: 600;
+}
+
+.backup-safety-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  grid-column: 1 / -1;
+}
+
+.backup-safety-actions a {
+  align-items: center;
+  border-radius: 12px;
+  display: inline-flex;
+  font-size: var(--ledger-text-small);
+  font-weight: 650;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 14px;
+  text-align: center;
+  text-decoration: none;
+}
+
+.backup-safety-actions a:focus-visible {
+  outline: 2px solid var(--ledger-accent);
+  outline-offset: 2px;
+}
+
+.backup-safety-primary {
+  background: var(--ledger-accent);
+  color: var(--ion-color-primary-contrast);
+}
+
+.backup-safety-secondary {
+  border: 1px solid var(--ledger-accent);
+  color: var(--ledger-accent);
 }
 
 .dashboard-alerts a {

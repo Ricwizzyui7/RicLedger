@@ -62,6 +62,8 @@ Provide daily, weekly and monthly financial summaries; income versus expenses; c
 - Offer a six digit app PIN with a retry delay and lock when the app opens or moves to the background.
 - Offer amount hiding in summaries and transaction history.
 - Export passphrase encrypted backups on demand. Restore after a preview and confirmation into an empty ledger with only default categories.
+- Let users check an encrypted backup file and passphrase without restoring it or changing their ledger. Show the compatible ledger version and record counts after a successful check.
+- Show the last successful backup check date on the dashboard and prompt another check when none has been recorded or 30 days have passed. Keep only the check timestamp on this device; never store the passphrase or decrypted backup data as check status, and do not imply the file still exists.
 
 ## Delivery sequence
 
